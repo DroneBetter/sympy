@@ -10,6 +10,7 @@ from __future__ import annotations
 from math import prod
 from itertools import pairwise
 from collections import defaultdict
+from array import array
 
 from sympy.core import S, Symbol, Add, Dummy
 from sympy.core.cache import cacheit
@@ -956,8 +957,8 @@ def _harmonic_range(l, m, start, stop):
             reduced.append((p, e))
 
     g = _harmonic_prod(cancel)
-    num /= g
-    den /= g
+    num = (_HarmonicFraction(num) / g)[0]
+    den = _harmonic_prod([p**e for p, e in reduced])
     return _HarmonicFraction(num, 0, tuple((p, e, num*pow(den // p**e, -1, p**e) % p**e) for p, e in reduced))
 
 def _harmonic(l, m, i):
