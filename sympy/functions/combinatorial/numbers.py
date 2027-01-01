@@ -22,7 +22,7 @@ from sympy.core.numbers import E, I, pi, oo, Rational, Integer
 from sympy.core.relational import Eq, is_le, is_gt, is_lt
 from sympy.external.gmpy import (SYMPY_INTS, remove, lcm, legendre, jacobi,
                                  kronecker, fibonacci as _ifib)
-from sympy.external.mpmath import local_workprec, eulernum, bernfrac
+from sympy.external.mpmath import local_workprec, eulernum, bernfrac, giant_steps
 from sympy.functions.combinatorial.factorials import (binomial,
     factorial, subfactorial)
 from sympy.functions.elementary.exponential import log
@@ -820,13 +820,151 @@ class bell(DefinedFunction):
 
 _harmonic_leaf_size = 32  # must be a power of 2
 
+# fractions are stored as (numerator, exponent of 2, prime factors).
+# each prime factor is (p, q, p**q * fraction mod p**q).
+
+def _harmonic_prod(xs):
+    while len(xs) > 1:
+        n = len(xs)
+        xs = [xs[i]*xs[i + 1] for i in range(0, n - 1, 2)] + xs[n - 1:]*(n & 1)
+    return xs[0] if xs else 1
+
+class _HarmonicFraction(tuple):
+    __slots__ = ()
+
+    def __new__(cls, a=0, e2=0, f=()):
+        return super().__new__(cls, (a, e2, f))
+
+    def __add__(self, other):
+        a, e2a, fa = self
+        b, e2b, fb = other
+
+        if not a:
+            return other
+        if not b:
+            return self
+
+        u = [1 << max(e2b - e2a, 0)]
+        v = [1 << max(e2a - e2b, 0)]
+        g = []
+        f = []
+        i = j = 0
+
+        while i < len(fa) or j < len(fb):
+            pa = fa[i][0] if i < len(fa) else 0
+            pb = fb[j][0] if j < len(fb) else 0
+            p = pa if pa > pb else pb
+
+            e1, w1 = fa[i][1:] if pa == p else (0, 0)
+            e2, w2 = fb[j][1:] if pb == p else (0, 0)
+
+            if pa == p:
+                i += 1
+            if pb == p:
+                j += 1
+
+            E = max(e1, e2)
+            up, vp = p**(E-e1), p**(E-e2)
+            u.append(up)
+            v.append(vp)
+
+            z = (w1*up + w2*vp) % p**E
+            e = E
+            if e1 == e2:
+                while e and z % p == 0:
+                    z //= p
+                    e -= 1
+                if e < E:
+                    g.append(p**(E-e))
+            if e:
+                f.append((p, e, z))
+
+        num = a*_harmonic_prod(u) + b*_harmonic_prod(v)
+        e2 = max(e2a, e2b)
+        t = min(e2, (num & -num).bit_length()-1)
+
+        return _HarmonicFraction(num >> t, e2-t, tuple(f)) / _harmonic_prod(g)
+
+    def __truediv__(self, b):
+        if b == 1:
+            return self
+        a, e2, f = self
+        n = a.bit_length()
+        x = b & 3
+        for bits in giant_steps(2, n):
+            mask = (1 << bits) - 1
+            x = x*(2 - ((b & mask)*x & mask)) & mask
+        return _HarmonicFraction(a*x & ((1 << n)-1), e2, f)
+
+    def __rshift__(self, m):
+        a, e2, f = self
+        return _HarmonicFraction(a, e2 + m, tuple((p, e, w*pow(2, -m, p**e) % p**e) for p, e, w in f))
+
+    def as_rational(self):
+        a, e2, f = self
+        d = (1 << e2)*_harmonic_prod([p**e for p, e, _ in f])
+        return Rational.from_coprime_ints(a, d)
+
+@cacheit
+def _harmonic_spf(l):
+    n = (1 << l+1) - 1
+    spf = array('I' if n < (1 << 32) else 'Q', range(1, n + 1, 2))
+    p = 3
+    while p*p <= n:
+        if spf[p >> 1] == p:
+            for k in range(p*p, n + 1, 2*p):
+                j = k >> 1
+                if spf[j] == k:
+                    spf[j] = p
+        p += 2
+    return spf
+
 def _harmonic_range(l, m, start, stop):
-    return sum((S.One / (2**l + 1 + 2*i)**m for i in range(start, stop)), S.Zero)
+    base = (1 << l) + 1
+    exps = {}
+    spf = _harmonic_spf(l)
+
+    for i in range(start, stop):
+        k = base + 2*i
+        while k > 1:
+            p = spf[k >> 1]
+            e = 0
+            while k % p == 0:
+                k //= p
+                e += m
+            exps[p] = max(exps.get(p, 0), e)
+
+    factors = sorted(exps.items(), reverse=True)
+    # we reverse it because this way exponent 0
+    # (representing that the list is exhausted
+    # in _HarmonicFraction.__add__) gets sorted
+    # correctly
+    den = _harmonic_prod([p**e for p, e in factors])
+    num = sum(den // (base + 2*i)**m for i in range(start, stop))
+
+    cancel = []
+    reduced = []
+    for p, E in factors:
+        z = num % p**E
+        e = E
+        while e and z % p == 0:
+            z //= p
+            e -= 1
+        if e < E:
+            cancel.append(p**(E - e))
+        if e:
+            reduced.append((p, e))
+
+    g = _harmonic_prod(cancel)
+    num /= g
+    den /= g
+    return _HarmonicFraction(num, 0, tuple((p, e, num*pow(den // p**e, -1, p**e) % p**e) for p, e in reduced))
 
 def _harmonic(l, m, i):
     size = i+1 & ~i
-    return _harmonic_tree(l, m, i) \
-        if size > _harmonic_leaf_size else _harmonic_range(l, m, i+1-size, i+1)
+    return (_harmonic_tree(l, m, i)
+            if size > _harmonic_leaf_size else
+            _harmonic_range(l, m, i + 1 - size, i + 1))
 
 @cacheit
 def _harmonic_tree(l, m, i):
@@ -834,34 +972,33 @@ def _harmonic_tree(l, m, i):
     start = i + 1 - size
     j = i + 1 - 2*_harmonic_leaf_size
     odd = _harmonic_range(l, m, j, i + 1)
-
     while j > start:
         odd += _harmonic(l, m, j - 1)
         j -= j & -j
     return odd
 
 @cacheit
-def _harmonic_block(l, m): # H_(2**(l+1)-1) - H_(2**l-1)
-    return _harmonic(l, m, (1 << l-1) - 1) + _harmonic_block(l - 1, m) / 2**m \
-        if l else S.One
+def _harmonic_block(l, m):
+    if l == 0:
+        return _HarmonicFraction(1)
+
+    return _harmonic(l, m, 2**(l-1)-1) + (_harmonic_block(l-1, m) >> m)
 
 @cacheit
-def _harmonic_stem(l, m): # H_(2**(l+1)-1)
-    if l < 0:
-        return S.Zero
-    if l == 0:
-        return S.One
+def _harmonic_stem(l, m):
+    if l < 0: return _HarmonicFraction()
+    if l == 0: return _HarmonicFraction(1)
     return _harmonic_stem(l - 1, m) + _harmonic_block(l, m)
 
-def _harmonic_tail(l, r, m): # Sum_{j=0..r} 1/(2**l + j)**m, r in [0..2**l)
+def _harmonic_tail(l, r, m):
     if l == 0:
-        return S.One
-    odd = S.Zero
-    n = r+1 >> 1
-    while n:
-        odd += _harmonic(l, m, n - 1)
-        n &= n - 1
-    return odd + _harmonic_tail(l - 1, r >> 1, m) / 2**m
+        return _HarmonicFraction(1)
+    odd = _HarmonicFraction()
+    q = r+1 >> 1
+    while q:
+        odd = odd + _harmonic(l, m, q - 1)
+        q &= q - 1
+    return odd + (_harmonic_tail(l-1, r >> 1, m) >> m)
 
 class harmonic(DefinedFunction):
     r"""
@@ -998,9 +1135,9 @@ class harmonic(DefinedFunction):
         n = int(n)
         if n == 0:
             return S.Zero
+        m = int(m)
         l = n.bit_length() - 1
-        return _harmonic_stem(l - 1, m) + \
-            _harmonic_tail(l, n - (1 << l), m)
+        return (_harmonic_stem(l - 1, m) +_harmonic_tail(l, n - (1 << l), m)).as_rational()
 
     @classmethod
     def eval(cls, n, m=None):
