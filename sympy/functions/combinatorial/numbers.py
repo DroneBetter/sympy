@@ -852,10 +852,6 @@ class _HarmonicFraction(tuple):
         i = j = 0
         la = len(fa)
         lb = len(fb)
-        append_f = f.append
-        append_u = u.append
-        append_v = v.append
-        append_g = g.append
         while i < la and j < lb:
             ea = fa[i]
             eb = fb[j]
@@ -870,34 +866,32 @@ class _HarmonicFraction(tuple):
                     pe = pea
                     if pea > peb:
                         scale = pea // peb
-                        append_v(scale)
+                        v.append(scale)
                         wb *= scale
                 else:
                     pe = peb
                     scale = peb // pea
-                    append_u(scale)
+                    u.append(scale)
                     wa *= scale
                 z = wa + wb
                 if z >= pe:
                     z -= pe
-                if not z:
-                    append_g(pe)
-                else:
-                    c = gcd(z, pe)
-                    if c != 1:
-                        append_g(c)
-                        z //= c
-                        pe //= c
-                    append_f((pa, pe, z))
+                c = gcd(z, pe)
+                if c != 1:
+                    g.append(c)
+                    z //= c
+                    pe //= c
+                if z:
+                    f.append((pa, pe, z))
                 i += 1
                 j += 1
             elif pa > pb:
-                append_v(ea[1])
-                append_f(ea)
+                v.append(ea[1])
+                f.append(ea)
                 i += 1
             else:
-                append_u(eb[1])
-                append_f(eb)
+                u.append(eb[1])
+                f.append(eb)
                 j += 1
         if i < la:
             tail = fa[i:]
@@ -935,23 +929,22 @@ class _HarmonicFraction(tuple):
         return Rational.from_coprime_ints(a, d)
 
 @cacheit
-def _harmonic_spf(l):
+def _harmonic_sieve(l):
     n = (1 << l+1) - 1
-    spf = array('I' if n < (1 << 32) else 'Q', range(1, n + 1, 2))
+    pf = array('I' if n < (1 << 32) else 'Q', range(1, n + 1, 2))
     p = 3
     while p*p <= n:
-        if spf[p >> 1] == p:
+        if pf[p >> 1] == p:
             start = (p*p) >> 1
             count = ((n >> 1) - start)//p + 1
-            spf[start::p] = array(spf.typecode, [p])*count
+            pf[start::p] = array(pf.typecode, [p])*count
         p += 2
-    return spf
+    return pf
 
 def _harmonic_range(l, m, start, stop):
     base = (1 << l) + 1
     exps = {}
-    spf = _harmonic_spf(l)
-    get = exps.get
+    pf = _harmonic_sieve(l)
     lo = base + 2*start
     hi = base + 2*stop
 
@@ -960,18 +953,17 @@ def _harmonic_range(l, m, start, stop):
     for kk in range(lo, hi, 2):
         k = kk
         while k > 1:
-            p = spf[k >> 1]
+            p = pf[k >> 1]
             k //= p
             p_pow = p
             while k % p == 0:
                 k //= p
                 p_pow *= p
-            ent = get(p)
+            ent = exps.get(p)
             if ent is None:
                 exps[p] = [p_pow, kk // p_pow]
             else:
-                if p_pow > ent[0]:
-                    ent[0] = p_pow
+                ent[0] = max(ent[0], p_pow)
                 ent[1] = None
 
     factors = sorted(((p, pe**m, r) for p, (pe, r) in exps.items()),
@@ -989,15 +981,12 @@ def _harmonic_range(l, m, start, stop):
     reduced = []
     for p, pe, r in factors:
         if r is None:
-            z = num % pe
-            if not z:
-                cancel.append(pe)
-                continue
-            c = gcd(z, pe)
+            c = gcd(num, pe)
             if c != 1:
                 cancel.append(c)
                 pe //= c
-        reduced.append((p, pe, r))
+        if pe != 1:
+            reduced.append((p, pe, r))
 
     if cancel:
         g = _harmonic_prod(cancel)
