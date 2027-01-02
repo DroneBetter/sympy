@@ -7,7 +7,7 @@ Factorials, binomial coefficients and related functions are located in
 the separate 'factorials' module.
 """
 from __future__ import annotations
-from math import prod
+from math import gcd, prod
 from itertools import pairwise
 from collections import defaultdict
 from array import array
@@ -846,83 +846,70 @@ class _HarmonicFraction(tuple):
             return self
 
         g = []
-        if not fa or not fb:
-            f = fa or fb
-            if fa:
-                b *= _harmonic_prod([t[1] for t in fa])
-            elif fb:
-                a *= _harmonic_prod([t[1] for t in fb])
-            if e2b > e2a:
-                a <<= e2b - e2a
-                e2 = e2b
-            else:
-                b <<= e2a - e2b
-                e2 = e2a
-            num = a + b
-        else:
-            u = [1 << (e2b - e2a)] if e2b > e2a else []
-            v = [1 << (e2a - e2b)] if e2a > e2b else []
-            f = []
-            i = j = 0
-            la = len(fa)
-            lb = len(fb)
-            append_f = f.append
-            append_u = u.append
-            append_v = v.append
-            append_g = g.append
-            while i < la and j < lb:
-                ea = fa[i]
-                eb = fb[j]
-                pa = ea[0]
-                pb = eb[0]
-                if pa == pb:
-                    pea = ea[1]
-                    peb = eb[1]
-                    wa = ea[2]
-                    wb = eb[2]
-                    if pea >= peb:
-                        pe = pea
-                        if pea > peb:
-                            scale = pea // peb
-                            append_v(scale)
-                            wb *= scale
-                    else:
-                        pe = peb
-                        scale = peb // pea
-                        append_u(scale)
-                        wa *= scale
-                    z = wa + wb
-                    if z >= pe:
-                        z -= pe
-                    if not z:
-                        append_g(pe)
-                    else:
-                        while z % pa == 0:
-                            z //= pa
-                            pe //= pa
-                            append_g(pa)
-                        append_f((pa, pe, z))
-                    i += 1
-                    j += 1
-                elif pa > pb:
-                    append_v(ea[1])
-                    append_f(ea)
-                    i += 1
+        u = [1 << (e2b - e2a)] if e2b > e2a else []
+        v = [1 << (e2a - e2b)] if e2a > e2b else []
+        f = []
+        i = j = 0
+        la = len(fa)
+        lb = len(fb)
+        append_f = f.append
+        append_u = u.append
+        append_v = v.append
+        append_g = g.append
+        while i < la and j < lb:
+            ea = fa[i]
+            eb = fb[j]
+            pa = ea[0]
+            pb = eb[0]
+            if pa == pb:
+                pea = ea[1]
+                peb = eb[1]
+                wa = ea[2]
+                wb = eb[2]
+                if pea >= peb:
+                    pe = pea
+                    if pea > peb:
+                        scale = pea // peb
+                        append_v(scale)
+                        wb *= scale
                 else:
-                    append_u(eb[1])
-                    append_f(eb)
-                    j += 1
-            if i < la:
-                tail = fa[i:]
-                f.extend(tail)
-                v.extend([t[1] for t in tail])
-            if j < lb:
-                tail = fb[j:]
-                f.extend(tail)
-                u.extend([t[1] for t in tail])
-            num = a*_harmonic_prod(u) + b*_harmonic_prod(v)
-            e2 = e2a if e2a > e2b else e2b
-            f = tuple(f)
+                    pe = peb
+                    scale = peb // pea
+                    append_u(scale)
+                    wa *= scale
+                z = wa + wb
+                if z >= pe:
+                    z -= pe
+                if not z:
+                    append_g(pe)
+                else:
+                    c = gcd(z, pe)
+                    if c != 1:
+                        append_g(c)
+                        z //= c
+                        pe //= c
+                    append_f((pa, pe, z))
+                i += 1
+                j += 1
+            elif pa > pb:
+                append_v(ea[1])
+                append_f(ea)
+                i += 1
+            else:
+                append_u(eb[1])
+                append_f(eb)
+                j += 1
+        if i < la:
+            tail = fa[i:]
+            f.extend(tail)
+            v.extend([t[1] for t in tail])
+        if j < lb:
+            tail = fb[j:]
+            f.extend(tail)
+            u.extend([t[1] for t in tail])
+        num = a*_harmonic_prod(u) + b*_harmonic_prod(v)
+        e2 = e2a if e2a > e2b else e2b
+        f = tuple(f)
 
         if e2:
             t = min(e2, (num & -num).bit_length() - 1)
@@ -968,28 +955,26 @@ def _harmonic_range(l, m, start, stop):
     lo = base + 2*start
     hi = base + 2*stop
 
-    # exps[p] is [max exponent of p, cofactor of the unique k it divides].
-    # The cofactor is None if p divides more than one k in the range.
+    # exps[p] is [max power of p dividing a term, cofactor of the unique k
+    # it divides]. The cofactor is None if p divides more than one k.
     for kk in range(lo, hi, 2):
         k = kk
         while k > 1:
             p = spf[k >> 1]
             k //= p
             p_pow = p
-            e = m
             while k % p == 0:
                 k //= p
                 p_pow *= p
-                e += m
             ent = get(p)
             if ent is None:
-                exps[p] = [e, kk // p_pow]
+                exps[p] = [p_pow, kk // p_pow]
             else:
-                if e > ent[0]:
-                    ent[0] = e
+                if p_pow > ent[0]:
+                    ent[0] = p_pow
                 ent[1] = None
 
-    factors = sorted(((p, p**val[0], val[1]) for p, val in exps.items()),
+    factors = sorted(((p, pe**m, r) for p, (pe, r) in exps.items()),
                      reverse=True)
     den = _harmonic_prod([t[1] for t in factors])
     num = 0
@@ -1008,17 +993,18 @@ def _harmonic_range(l, m, start, stop):
             if not z:
                 cancel.append(pe)
                 continue
-            while z % p == 0:
-                z //= p
-                pe //= p
-                cancel.append(p)
+            c = gcd(z, pe)
+            if c != 1:
+                cancel.append(c)
+                pe //= c
         reduced.append((p, pe, r))
 
     if cancel:
-        num //= _harmonic_prod(cancel)
+        g = _harmonic_prod(cancel)
+        num //= g
+        den //= g
     # If p divided only one term, its residue is just r**-m mod p**e;
     # otherwise reconstruct it from num / den.
-    den = _harmonic_prod([t[1] for t in reduced])
     f = tuple([(p, pe, pow(r, -m, pe) if r is not None
                  else num*pow(den // pe, -1, pe) % pe)
                for p, pe, r in reduced])
