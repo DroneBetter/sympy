@@ -822,7 +822,7 @@ class bell(DefinedFunction):
 _harmonic_leaf_size = 32  # must be a power of 2
 
 # fractions are stored as (numerator, exponent of 2, prime factors).
-# each prime factor is (p, q, p**q * fraction mod p**q).
+# each prime factor is (p, p**e, p**e * fraction mod p**e).
 
 def _harmonic_prod(xs):
     while len(xs) > 1:
@@ -845,138 +845,102 @@ class _HarmonicFraction(tuple):
         if not b:
             return self
 
-        if not fa or not fb:
-            if not fa and not fb:
-                if e2b > e2a:
-                    num = (a << (e2b - e2a)) + b
-                    e2 = e2b
-                elif e2a > e2b:
-                    num = a + (b << (e2a - e2b))
-                    e2 = e2a
-                else:
-                    num = a + b
-                    e2 = e2a
-                f = ()
-            elif not fa:
-                U = _harmonic_prod([t[1] for t in fb])
-                if e2b > e2a:
-                    num = ((a*U) << (e2b - e2a)) + b
-                    e2 = e2b
-                elif e2a > e2b:
-                    num = a*U + (b << (e2a - e2b))
-                    e2 = e2a
-                else:
-                    num = a*U + b
-                    e2 = e2a
-                f = fb
-            else:
-                V = _harmonic_prod([t[1] for t in fa])
-                if e2b > e2a:
-                    num = (a << (e2b - e2a)) + b*V
-                    e2 = e2b
-                elif e2a > e2b:
-                    num = a + ((b*V) << (e2a - e2b))
-                    e2 = e2a
-                else:
-                    num = a + b*V
-                    e2 = e2a
-                f = fa
-            if e2:
-                t = min(e2, (num & -num).bit_length() - 1)
-                return _HarmonicFraction(num >> t, e2 - t, f)
-            return _HarmonicFraction(num, 0, f)
-        u = [1 << (e2b - e2a)] if e2b > e2a else []
-        v = [1 << (e2a - e2b)] if e2a > e2b else []
         g = []
-        f = []
-        i = j = 0
-
-                la = len(fa); lb = len(fb)
-        appf = f.append
-        appu = u.append
-        appv = v.append
-        appg = g.append
-        while i < la and j < lb:
-            ea = fa[i]
-            eb = fb[j]
-            pa = ea[0]
-            pb = eb[0]
-            if pa == pb:
-                pea = ea[1]; peb = eb[1]
-                wa = ea[2]; wb = eb[2]
-                if pea == peb:
-                    z = wa + wb
-                    if z >= pea:
-                        z -= pea
-                    if z == 0:
-                        appg(pea)
+        if not fa or not fb:
+            f = fa or fb
+            if fa:
+                b *= _harmonic_prod([t[1] for t in fa])
+            elif fb:
+                a *= _harmonic_prod([t[1] for t in fb])
+            if e2b > e2a:
+                a <<= e2b - e2a
+                e2 = e2b
+            else:
+                b <<= e2a - e2b
+                e2 = e2a
+            num = a + b
+        else:
+            u = [1 << (e2b - e2a)] if e2b > e2a else []
+            v = [1 << (e2a - e2b)] if e2a > e2b else []
+            f = []
+            i = j = 0
+            la = len(fa)
+            lb = len(fb)
+            append_f = f.append
+            append_u = u.append
+            append_v = v.append
+            append_g = g.append
+            while i < la and j < lb:
+                ea = fa[i]
+                eb = fb[j]
+                pa = ea[0]
+                pb = eb[0]
+                if pa == pb:
+                    pea = ea[1]
+                    peb = eb[1]
+                    wa = ea[2]
+                    wb = eb[2]
+                    if pea >= peb:
+                        pe = pea
+                        if pea > peb:
+                            scale = pea // peb
+                            append_v(scale)
+                            wb *= scale
                     else:
-                        c = 1
+                        pe = peb
+                        scale = peb // pea
+                        append_u(scale)
+                        wa *= scale
+                    z = wa + wb
+                    if z >= pe:
+                        z -= pe
+                    if not z:
+                        append_g(pe)
+                    else:
                         while z % pa == 0:
                             z //= pa
-                            c *= pa
-                        if c == 1:
-                            appf((pa, pea, z))
-                        else:
-                            appg(c)
-                            appf((pa, pea // c, z))
-                elif pea > peb:
-                    scale = pea // peb
-                    appv(scale)
-                    z = wa + wb*scale
-                    if z >= pea:
-                        z -= pea
-                    appf((pa, pea, z))
+                            pe //= pa
+                            append_g(pa)
+                        append_f((pa, pe, z))
+                    i += 1
+                    j += 1
+                elif pa > pb:
+                    append_v(ea[1])
+                    append_f(ea)
+                    i += 1
                 else:
-                    scale = peb // pea
-                    appu(scale)
-                    z = wa*scale + wb
-                    if z >= peb:
-                        z -= peb
-                    appf((pa, peb, z))
-                i += 1
-                j += 1
-            elif pa > pb:
-                appv(ea[1])
-                appf(ea)
-                i += 1
-            else:
-                appu(eb[1])
-                appf(eb)
-                j += 1
+                    append_u(eb[1])
+                    append_f(eb)
+                    j += 1
+            if i < la:
+                tail = fa[i:]
+                f.extend(tail)
+                v.extend([t[1] for t in tail])
+            if j < lb:
+                tail = fb[j:]
+                f.extend(tail)
+                u.extend([t[1] for t in tail])
+            num = a*_harmonic_prod(u) + b*_harmonic_prod(v)
+            e2 = e2a if e2a > e2b else e2b
+            f = tuple(f)
 
-        if i < la:
-            tail = fa[i:]
-            f.extend(tail)
-            v.extend([t[1] for t in tail])
-        if j < lb:
-            tail = fb[j:]
-            f.extend(tail)
-            u.extend([t[1] for t in tail])
-
-        num = a*_harmonic_prod(u) + b*_harmonic_prod(v)
-        e2 = e2a if e2a > e2b else e2b
         if e2:
             t = min(e2, (num & -num).bit_length() - 1)
             num >>= t
             e2 -= t
         if g:
             num //= _harmonic_prod(g)
-        return _HarmonicFraction(num, e2, tuple(f))
-
-    def __truediv__(self, b):
-        if b == 1:
-            return self
-        a, e2, f = self
-        return _HarmonicFraction(a // b, e2, f)
+        return _HarmonicFraction(num, e2, f)
 
     def __rshift__(self, m):
         if m == 0:
             return self
         a, e2, f = self
         if m == 1:
-            return _HarmonicFraction(a, e2 + 1, tuple((p, pe, (w + (w & 1)*pe) >> 1) for p, pe, w in f))
-        return _HarmonicFraction(a, e2 + m, tuple((p, pe, w*pow(2, -m, pe) % pe) for p, pe, w in f))
+            return _HarmonicFraction(a, e2 + 1,
+                tuple((p, pe, (w + (w & 1)*pe) >> 1) for p, pe, w in f))
+        return _HarmonicFraction(a, e2 + m,
+            tuple((p, pe, w*pow(2, -m, pe) % pe) for p, pe, w in f))
 
     def as_rational(self):
         a, e2, f = self
@@ -1000,10 +964,10 @@ def _harmonic_range(l, m, start, stop):
     base = (1 << l) + 1
     exps = {}
     spf = _harmonic_spf(l)
-
     get = exps.get
     lo = base + 2*start
     hi = base + 2*stop
+
     # exps[p] is [max exponent of p, cofactor of the unique k it divides].
     # The cofactor is None if p divides more than one k in the range.
     for kk in range(lo, hi, 2):
@@ -1024,6 +988,7 @@ def _harmonic_range(l, m, start, stop):
                 if e > ent[0]:
                     ent[0] = e
                 ent[1] = None
+
     factors = sorted(((p, p**val[0], val[1]) for p, val in exps.items()),
                      reverse=True)
     den = _harmonic_prod([t[1] for t in factors])
@@ -1038,32 +1003,25 @@ def _harmonic_range(l, m, start, stop):
     cancel = []
     reduced = []
     for p, pe, r in factors:
-        if r is not None:
-            reduced.append((p, pe, r))
-            continue
-        z = num % pe
-        if z == 0:
-            cancel.append(pe)
-            continue
-        c = 1
-        while z % p == 0:
-            z //= p
-            c *= p
-        if c != 1:
-            cancel.append(c)
-            pe //= c
-        reduced.append((p, pe, None))
+        if r is None:
+            z = num % pe
+            if not z:
+                cancel.append(pe)
+                continue
+            while z % p == 0:
+                z //= p
+                pe //= p
+                cancel.append(p)
+        reduced.append((p, pe, r))
+
     if cancel:
         num //= _harmonic_prod(cancel)
-    if reduced:
-        den = _harmonic_prod([t[1] for t in reduced])
-        # If p divided only one term, its residue is just r**-m mod p**e;
-        # otherwise reconstruct it from num / den.
-        f = tuple([(p, pe, pow(r, -m, pe) if r is not None
-                     else num*pow(den // pe, -1, pe) % pe)
-                   for p, pe, r in reduced])
-    else:
-        f = ()
+    # If p divided only one term, its residue is just r**-m mod p**e;
+    # otherwise reconstruct it from num / den.
+    den = _harmonic_prod([t[1] for t in reduced])
+    f = tuple([(p, pe, pow(r, -m, pe) if r is not None
+                 else num*pow(den // pe, -1, pe) % pe)
+               for p, pe, r in reduced])
     return _HarmonicFraction(num, 0, f)
 
 def _harmonic(l, m, i):
